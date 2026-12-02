@@ -257,7 +257,15 @@ the wrong type. The message names the problem.
    1. It copies your git name and email into the VM.
    2. It approves the folder-trust prompt of Claude Code. Thus an agent that
       Orca starts does not wait for a keypress.
-   3. It runs `postCreate`.
+   3. It copies your model choice and your status line from
+      `~/.claude/settings.json` on your Mac. These keys go into the VM:
+      `model`, `statusLine`, and the `env` keys `ANTHROPIC_MODEL`,
+      `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL` and
+      `CLAUDE_CODE_SUBAGENT_MODEL`. If the status line runs a script in
+      `~/.claude/`, the plugin copies the script too. The plugin copies no
+      other settings, because hooks and permissions refer to paths on your
+      Mac. To change these settings in a workspace, create a new workspace.
+   4. It runs `postCreate`.
 4. **Sleep and wake.** Suspend stops the VM. Resume starts the VM again. The
    files, the Docker data and the checkout stay.
 5. **Delete.** The plugin copies the work back (see above), then removes the

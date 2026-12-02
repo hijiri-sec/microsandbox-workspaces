@@ -347,6 +347,34 @@ emit_result() {
           userData: { provider: "microsandbox", resourceId: $name } }'
 }
 
+# Copy the model choice and the status line from the host's Claude Code
+# settings into the VM, with any script the status line runs from ~/.claude/.
+# Nothing else: hooks and permissions name host paths.
+claude_settings() {
+    local name="$1" hs="$HOME/.claude/settings.json" js f rel
+    [ -f "$hs" ] || return 0
+    js="$(jq -c --arg home "$HOME" '
+        { model, statusLine: (if (.statusLine | type) == "object" and .statusLine.type == "command" then .statusLine else null end),
+          env: ((.env // {}) | with_entries(select(.key | test("^(ANTHROPIC_MODEL|ANTHROPIC_SMALL_FAST_MODEL|ANTHROPIC_DEFAULT_[A-Z]+_MODEL|CLAUDE_CODE_SUBAGENT_MODEL)$")))) }
+        | with_entries(select(.value != null and .value != {}))
+        | if .statusLine then .statusLine.command |= (split($home) | join("~")) else . end' "$hs" 2>/dev/null)" \
+        || { log "    WARNING: could not read $hs; Claude Code in the VM uses its defaults"; return 0; }
+    [ "$js" != "{}" ] || return 0
+    # shellcheck disable=SC2016  # the pattern matches a literal $HOME
+    for f in $(printf '%s' "$js" | jq -r '.statusLine.command // empty' | grep -oE '(~|\$HOME|\$\{HOME\})/\.claude/[A-Za-z0-9._/-]+' || true); do
+        rel="${f#*/.claude/}"
+        case "$rel" in *..*) continue ;; esac
+        [ -f "$HOME/.claude/$rel" ] || continue
+        ssh_ws "$name" "mkdir -p \"\$HOME/.claude/$(dirname "$rel")\" && cat > \"\$HOME/.claude/$rel\" && chmod 755 \"\$HOME/.claude/$rel\"" < "$HOME/.claude/$rel" \
+            || log "    WARNING: could not copy ~/.claude/$rel"
+    done
+    ssh_ws "$name" "sh -s $(shq "$js")" >&2 <<'CLAUDESET' || log "    WARNING: could not copy the Claude Code model and status line settings"
+f="$HOME/.claude/settings.json"; mkdir -p "$HOME/.claude"; [ -f "$f" ] || printf '{}' > "$f"
+jq --argjson s "$1" '. * $s' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+CLAUDESET
+    log "==> Copied Claude Code settings: $(printf '%s' "$js" | jq -r 'keys | join(", ")')"
+}
+
 # Git identity from the host, Claude Code's per-folder trust prompts pre-approved
 # (an agent Orca starts would otherwise wait on a keypress), then postCreate.
 workspace_setup() {
@@ -370,6 +398,7 @@ git config --global url.https://github.com/.insteadOf git@github.com:
 git config --global --add url.https://github.com/.insteadOf ssh://git@github.com/
 GITCRED
     fi
+    claude_settings "$name"
     pc="$(cfg postCreate '')"
     if [ -n "$pc" ]; then
         log "==> Running postCreate"
