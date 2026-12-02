@@ -29,10 +29,11 @@ release.
   The plugin then loads the image into microsandbox.
 - **Deny-by-default network.** The VM can reach only the hosts on an
   allowlist. The allowlist is a built-in list plus the hosts that you add on
-  your machine (Setup, step 3). A repository cannot add hosts.
-- **The Claude token stays out of the VM.** microsandbox keeps the token on the
-  host. It puts the token only into requests to `api.anthropic.com`. The VM
-  sees a placeholder.
+  your machine (Setup, step 4). A repository cannot add hosts.
+- **Tokens stay out of the VM.** microsandbox keeps the Claude token and the
+  optional GitHub token on the host. It puts each token only into requests to
+  its own hosts (`api.anthropic.com`, `github.com`, `api.github.com`). The VM
+  sees placeholders.
 - **No lost work on delete.** Before the plugin removes a VM, it copies every
   branch and all uncommitted work into your local repository. The copies go
   under `refs/orca-rescue/<sandbox>/`. The plugin does not copy git-ignored
@@ -73,7 +74,33 @@ mkdir -p ~/.config/microsandbox-workspaces && chmod 700 ~/.config/microsandbox-w
 To change the token, write the new token into the file. Running workspaces
 use the new token when they start the next time.
 
-**3. Allow the hosts that your projects need.** A workspace can reach only
+**3. Optional: store a GitHub token.** Without it, the VM cannot push to
+GitHub, and the environment check of Orca reports that a dry-run push failed.
+With it, `git push` to `github.com` works in the VM. The VM gets only a
+placeholder: microsandbox puts the real token into requests to `github.com`
+and `api.github.com`.
+
+Use a fine-grained personal access token:
+
+1. On GitHub, open *Settings → Developer settings → Fine-grained tokens*.
+2. Give the token access only to the repositories that you work on.
+3. Give it the permission *Contents: Read and write*.
+
+Save the token the same way as the Claude token:
+
+```sh
+(umask 077; read -rs t && printf '%s\n' "$t" > ~/.config/microsandbox-workspaces/github-token)
+```
+
+Code in the VM can use the token for all actions that its permissions allow.
+It cannot read the token. Thus keep the permissions small.
+
+The token applies to workspaces that you create after you save it. If you
+delete the file, workspaces that were created with a token do not start.
+Remote URLs in the form `git@github.com:` work too: in the VM, git uses HTTPS
+for them. Other Git servers (GitLab, GitHub Enterprise) are not supported.
+
+**4. Allow the hosts that your projects need.** A workspace can reach only
 these hosts (HTTPS, port 443), plus DNS:
 
 | For | Hosts |
@@ -126,7 +153,7 @@ blocked host, the request fails. An HTTP request gets `403` with
 This file is on your machine because a repository must not add hosts. The
 settings file of a repository cannot add hosts.
 
-**4. Install the plugin in Orca.** Use the plugin directory, or this command:
+**5. Install the plugin in Orca.** Use the plugin directory, or this command:
 
 ```sh
 orca plugin install https://github.com/hijiri-sec/microsandbox-workspaces
@@ -135,7 +162,7 @@ orca plugin install https://github.com/hijiri-sec/microsandbox-workspaces
 Before you enable the plugin, Orca shows the commands of the recipe for your
 review.
 
-**5. Create a workspace.** Under *Run on*, select **microsandbox (microVM)**.
+**6. Create a workspace.** Under *Run on*, select **microsandbox (microVM)**.
 The first workspace builds the workspace image. This takes a few minutes.
 After that, a workspace starts in seconds.
 
@@ -199,7 +226,7 @@ A key that no level sets gets the default value from this table:
 |---|---|---|
 | `cpus`, `memory` | `4`, `8G` | The size of the VM |
 | `rootDisk`, `dockerDisk` | `32G`, `30G` | The size of the VM disk and of the Docker disk |
-| `allowNetwork` | `[]` | Only in `settings.json`. Hosts that the VM can reach in addition to the built-in list (Setup, step 3) |
+| `allowNetwork` | `[]` | Only in `settings.json`. Hosts that the VM can reach in addition to the built-in list (Setup, step 4) |
 | `dnsRebindProtection` | `true` | Only in `settings.json`. Set it to `false` if an allowed host has a private address, for example over a VPN |
 | `env` | `{}` | Environment variables for the workspace. Do not put secrets here |
 | `postCreate` | none | A shell command. It runs one time in the new checkout, in the VM |
@@ -239,7 +266,7 @@ the wrong type. The message names the problem.
 
 The plugin keeps these files on your machine:
 
-- `~/.config/microsandbox-workspaces/` contains the token, `settings.json`, and
+- `~/.config/microsandbox-workspaces/` contains the tokens, `settings.json`, and
   the SSH key that the plugin uses to reach its VMs.
 - The workspace image is `microsandbox-workspaces/base:<hash>-<yyyymm>` in
   `msb image ls`.
@@ -267,9 +294,9 @@ workspaces keep their image.
     from all users with an account.
 
   Thus, code in the VM can leak the data in the VM.
-- To push from the VM, the VM needs credentials. The plugin does not supply
-  credentials. Commit in the VM, and push from the host after the rescue. Or
-  set up a credential yourself.
+- To push from the VM, store a GitHub token (Setup, step 3). The plugin
+  supplies no credentials for other Git servers. For them, commit in the VM
+  and push from the host after the rescue.
 - Containers that you build in the VM can also reach only the allowlisted
   hosts.
 

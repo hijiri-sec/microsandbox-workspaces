@@ -31,6 +31,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
 STATE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/microsandbox-workspaces"
 TOKEN_FILE="$STATE_DIR/claude-token"
+GH_TOKEN_FILE="$STATE_DIR/github-token"
+GH_HOSTS="github.com,api.github.com"
 SSH_KEY="$STATE_DIR/ssh/id_ed25519"
 HOST_SETTINGS="$STATE_DIR/settings.json"
 PROJECT_ROOT="$(pwd -P)"
@@ -186,12 +188,28 @@ known_hosts_set() {
     unlock "$STATE_DIR/known_hosts.lock"
 }
 
-# The token is exported into this process only, for msb to read; the VM gets a
-# placeholder. msb re-reads it at every start, so resume and destroy need it too.
+# The tokens are exported into this process only, for msb to read; the VM gets
+# placeholders. msb re-reads them at every start, so resume and destroy need
+# them too. The GitHub token is optional (github-token); a VM created with it
+# cannot start once the file is gone.
+token_file_ok() {
+    [ -s "$1" ] || return 1
+    [ -n "$(find "$1" -perm 0600)" ] || log "    WARNING: $1 should be mode 600"
+}
+# start_vm <name> -- msb start with the tokens; a clear error if the VM was
+# created with a GitHub token that is no longer there.
+start_vm() {
+    if [ ! -s "$GH_TOKEN_FILE" ] && msb inspect --format json "$1" 2>/dev/null \
+            | jq -e '[.config.network.secrets.secrets[]?.env_var] | index("GH_TOKEN")' >/dev/null 2>&1; then
+        die "'$1' was created with a GitHub token, and $GH_TOKEN_FILE is gone. Put a token there again to start it."
+    fi
+    with_token msb start "$1" >&2
+}
 with_token() {
-    [ -s "$TOKEN_FILE" ] || die "no Claude token at $TOKEN_FILE -- see the plugin README, \"Setup\""
-    [ -n "$(find "$TOKEN_FILE" -perm 0600)" ] || log "    WARNING: $TOKEN_FILE should be mode 600"
-    CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")" "$@"
+    token_file_ok "$TOKEN_FILE" || die "no Claude token at $TOKEN_FILE -- see the plugin README, \"Setup\""
+    local gh=""
+    if token_file_ok "$GH_TOKEN_FILE"; then gh="$(tr -d '[:space:]' < "$GH_TOKEN_FILE")"; fi
+    CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")" GH_TOKEN="$gh" "$@"
 }
 
 # ---------------------------------------------------------------- image ------
@@ -342,6 +360,16 @@ cfg="$HOME/.claude.json"; [ -f "$cfg" ] || printf '{}' > "$cfg"
 jq --arg p "$1" '.projects[$p] = ((.projects[$p] // {}) + {hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true})' "$cfg" > "$cfg.tmp" \
   && mv "$cfg.tmp" "$cfg" && chmod 600 "$cfg"
 TRUST
+    # With a GitHub token, git in the VM answers GitHub's credential prompt with
+    # the placeholder in $GH_TOKEN; msb puts the real token into the request.
+    # SSH remotes go over HTTPS, because port 22 is not on the allowlist.
+    if [ -s "$GH_TOKEN_FILE" ]; then
+        ssh_ws "$name" "sh -s" >&2 <<'GITCRED' || log "    WARNING: could not set up the GitHub credential"
+git config --global credential.https://github.com.helper '!f() { [ "$1" = get ] && [ -n "$GH_TOKEN" ] && printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
+git config --global url.https://github.com/.insteadOf git@github.com:
+git config --global --add url.https://github.com/.insteadOf ssh://git@github.com/
+GITCRED
+    fi
     pc="$(cfg postCreate '')"
     if [ -n "$pc" ]; then
         log "==> Running postCreate"
@@ -381,6 +409,10 @@ do_create() {
            --mount-owned "/var/lib/docker:kind=disk,size=$(cfg dockerDisk 30G)"
            --net-default-egress deny --net-strict false --net-rule "$(net_rules)"
            --secret "CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com")
+    if [ -s "$GH_TOKEN_FILE" ]; then
+        flags+=(--secret "GH_TOKEN@$GH_HOSTS")
+        log "==> GitHub token found: git push to GitHub works in the VM"
+    fi
     [ "$(cfg image '')" = "" ] && flags+=(--pull never)
     [ "$(cfg dnsRebindProtection true)" = false ] && flags+=(--no-dns-rebind-protection)
     local kv
@@ -427,7 +459,7 @@ do_resume() {
     load_settings
     mkdir -p "$(source_dir "$name")"   # the (empty) source mount must exist to start
     log "==> Starting '$name'"
-    sandbox_running "$name" || with_token msb start "$name" >&2
+    sandbox_running "$name" || start_vm "$name"
     bring_up "$name"
     emit_result "$name" "$root"
 }
@@ -446,7 +478,11 @@ do_destroy() {
     else
         log "==> Rescuing work from '$name'"
         mkdir -p "$(source_dir "$name")"
-        sandbox_running "$name" || with_token msb start "$name" >&2
+        if ! sandbox_running "$name" && ! ( start_vm "$name" ); then
+            [ "${ORCA_PURGE_WORKSPACE:-}" = 1 ] || die "could not start '$name' to rescue its work -- refusing to remove it. Remove anyway: ORCA_PURGE_WORKSPACE=1"
+            log "==> Removing '$name' without a rescue (ORCA_PURGE_WORKSPACE=1)"; msb rm -f "$name" >&2
+            rm -rf "$(source_dir "$name")"; known_hosts_set "$name"; return 0
+        fi
         ssh_ws "$name" "cd $(shq "$root") 2>/dev/null || exit 0
             if [ -n \"\$(git status --porcelain)\" ]; then
                 idx=\$(mktemp); cp .git/index \"\$idx\" 2>/dev/null || true
