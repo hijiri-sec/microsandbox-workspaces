@@ -4,13 +4,27 @@
   "execution": "declarative",
   "id": "microsandbox-workspaces",
   "name": "microsandbox workspaces",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Run each Orca workspace in its own microsandbox microVM: own kernel, own Docker Engine, deny-by-default network. No Docker needed on the host.",
-  "author": { "name": "hijiri-sec", "url": "https://github.com/hijiri-sec" },
+  "author": {
+    "name": "hijiri-sec",
+    "url": "https://github.com/hijiri-sec"
+  },
   "repository": "https://github.com/hijiri-sec/microsandbox-workspaces",
   "license": "MIT",
-  "engines": { "orca": ">=1.4.246" },
+  "engines": {
+    "orca": ">=1.4.246"
+  },
   "contributes": {
-    "vmRecipes": [{ "path": "recipes/microsandbox.json" }]
+    "vmRecipes": [
+      {
+        "path": "recipes/microsandbox.json"
+      }
+    ]
+  },
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.webp",
+    "alt": "microsandbox workspaces: isolated, local, own kernel. Three microVM cubes, each in its own glass shell, on a shared host platform."
   }
 }
