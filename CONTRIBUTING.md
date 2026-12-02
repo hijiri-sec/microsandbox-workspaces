@@ -12,6 +12,18 @@ Then put the private gitleaks config (internal names; ask a maintainer) at
 `.gitleaks.private.toml`. A symlink to a file outside the repo works and
 covers every worktree. It is git-ignored. Without it every leak hook fails.
 
+Not a maintainer? Create a placeholder with no rules instead:
+
+```sh
+printf 'title = "placeholder"\n' > .gitleaks.private.toml
+```
+
+CI skips the private rules on pull requests from forks (they get no secrets)
+and runs them after the merge.
+
+Commits must use your GitHub noreply address (the line above); CI rejects
+any other author or committer email, also on pull requests.
+
 The hooks run [gitleaks](https://github.com/gitleaks/gitleaks) on every commit,
 commit message and push, plus basic hygiene checks. CI runs gitleaks again on
 the full history. Public rules are in `.gitleaks.toml`.

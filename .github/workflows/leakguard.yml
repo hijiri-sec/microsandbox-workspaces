@@ -3,7 +3,8 @@ name: leakguard
 # Backstop for the local pre-commit hooks (which --no-verify skips): scans the
 # full history on every push and pull request with the same gitleaks config.
 # The private rules (internal names) come from the GITLEAKS_PRIVATE_CONFIG
-# repository secret; without it the job fails. Findings are redacted.
+# repository secret; without it the job fails, except on pull requests that
+# get no secrets (see below). Findings are redacted.
 
 on:
   push:
@@ -33,12 +34,24 @@ jobs:
           echo "${SHA256}  $RUNNER_TEMP/$tgz" | sha256sum -c -
           sudo tar -xzf "$RUNNER_TEMP/$tgz" -C /usr/local/bin gitleaks
 
+      # Pull requests from forks and from Dependabot get no repository secrets.
+      # For them the private rules are skipped here; they run on the push to
+      # main after the merge. Anywhere else a missing secret fails the job.
       - name: Write private config
+        id: private
         env:
           CONFIG: ${{ secrets.GITLEAKS_PRIVATE_CONFIG }}
+          NO_SECRETS: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]') }}
         run: |
-          [ -n "$CONFIG" ] || { echo "::error::secret GITLEAKS_PRIVATE_CONFIG is not set"; exit 1; }
-          printf '%s\n' "$CONFIG" > .gitleaks.private.toml
+          if [ -n "$CONFIG" ]; then
+            printf '%s\n' "$CONFIG" > .gitleaks.private.toml
+            echo run=true >> "$GITHUB_OUTPUT"
+          elif [ "$NO_SECRETS" = true ]; then
+            echo "::warning::private gitleaks rules skipped: this pull request gets no secrets; they run after the merge"
+            echo run=false >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::secret GITLEAKS_PRIVATE_CONFIG is not set"; exit 1
+          fi
 
       # Two separate runs: gitleaks drops the rules of a config three extends
       # deep, so the private config cannot extend .gitleaks.toml.
@@ -46,6 +59,7 @@ jobs:
         run: gitleaks git --redact --no-banner --config=.gitleaks.toml --log-opts=--all .
 
       - name: Scan full history (private rules)
+        if: steps.private.outputs.run == 'true'
         run: gitleaks git --redact --no-banner --config=.gitleaks.private.toml --log-opts=--all .
 
       - name: Check author/committer emails
