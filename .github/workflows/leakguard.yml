@@ -40,7 +40,12 @@ jobs:
           [ -n "$CONFIG" ] || { echo "::error::secret GITLEAKS_PRIVATE_CONFIG is not set"; exit 1; }
           printf '%s\n' "$CONFIG" > .gitleaks.private.toml
 
-      - name: Scan full history
+      # Two separate runs: gitleaks drops the rules of a config three extends
+      # deep, so the private config cannot extend .gitleaks.toml.
+      - name: Scan full history (public rules)
+        run: gitleaks git --redact --no-banner --config=.gitleaks.toml --log-opts=--all .
+
+      - name: Scan full history (private rules)
         run: gitleaks git --redact --no-banner --config=.gitleaks.private.toml --log-opts=--all .
 
       - name: Check author/committer emails

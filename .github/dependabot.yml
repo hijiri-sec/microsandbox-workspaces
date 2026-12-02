@@ -1,0 +1,15 @@
+# Keeps the pinned GitHub Actions (SHA + version comment) up to date.
+# Add an ecosystem here when the project gets its first package manifest.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7    # let new releases settle before adopting them
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
