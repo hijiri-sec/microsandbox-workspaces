@@ -12,7 +12,7 @@ security advisory. If you want credit, we give it.
 
 ## Supported versions
 
-The project has no release yet. Only the latest commit on `main` gets fixes.
+Only the latest release and the latest commit on `main` get fixes.
 
 ## Scope
 
