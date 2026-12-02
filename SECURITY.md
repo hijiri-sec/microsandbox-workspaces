@@ -2,21 +2,25 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Report it privately instead:
+Do not open a public issue. Send a private report:
 [Report a vulnerability](https://github.com/hijiri-sec/microsandbox-workspaces/security/advisories/new)
 (GitHub private vulnerability reporting).
 
-Include what you found, how to reproduce it, and the impact you expect.
-You will get a first answer within 7 days. Fixes are disclosed through a
-GitHub security advisory, with credit if you want it.
+Tell us what you found, how to reproduce it, and the impact that you expect.
+You get a first answer in 7 days or less. We publish fixes in a GitHub
+security advisory. If you want credit, we give it.
 
 ## Supported versions
 
-The project is not yet released. Only the latest commit on `main` gets fixes.
+The project has no release yet. Only the latest commit on `main` gets fixes.
 
 ## Scope
 
-Sandbox escapes, leaks of host credentials or files into a workspace, and
-anything that lets one workspace reach another are in scope. Bugs in
-[microsandbox](https://github.com/superradcompany/microsandbox) or
-[Orca](https://orca.dev) themselves belong in those projects.
+These problems are in scope:
+
+- Sandbox escapes.
+- Leaks of host credentials or host files into a workspace.
+- All problems that let one workspace reach a different workspace.
+
+Report bugs in [microsandbox](https://github.com/superradcompany/microsandbox)
+or [Orca](https://orca.dev) to those projects.
