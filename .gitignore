@@ -1,0 +1,19 @@
+# Private gitleaks rules (internal names). Never committed; see README.md.
+.gitleaks.private.toml
+
+# Credentials and local config that must never be committed. gitleaks blocks
+# these too (rule "forbidden-file"); ignoring them avoids the accident.
+.env
+.env.*
+.envrc
+kubeconfig*
+.kube/
+.ssh/
+*.pem
+*.key
+*.token
+*-credentials
+.orca-env.json
+.orca-secrets/
+
+.DS_Store
