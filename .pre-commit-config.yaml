@@ -1,9 +1,12 @@
-# Leak guard. Install once per clone: pre-commit install
-# Needs: brew install gitleaks pre-commit, and the private config (README.md, "Leak guard").
+# Leak guard + basic hygiene. Install once per clone: pre-commit install
+# Needs: brew install gitleaks pre-commit, and the private config (CONTRIBUTING.md).
 #
-# .gitleaks.private.toml is git-ignored. It holds the internal names (employer,
-# projects, clusters) and extends .gitleaks.toml, which extends the gitleaks
-# defaults. If it is missing, every hook below fails -- the guard fails closed.
+# Two gitleaks configs, always run separately:
+#   .gitleaks.toml          public rules + gitleaks defaults (committed)
+#   .gitleaks.private.toml  internal names (employer, projects, clusters); git-ignored
+# They cannot be chained with [extend]: gitleaks silently drops the rules of a
+# config three extends deep. If the private file is missing, gitleaks exits 1
+# and every leak hook fails -- the guard fails closed.
 
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
 default_stages: [pre-commit]
@@ -13,8 +16,27 @@ repos:
     rev: v8.30.1
     hooks:
       - id: gitleaks-system           # uses the brew-installed binary
-        args: [--config=.gitleaks.private.toml]
+        name: gitleaks (staged, public rules)
+        args: [--config=.gitleaks.toml]
         pass_filenames: false         # gitleaks reads the index itself
+      - id: gitleaks-system
+        name: gitleaks (staged, private rules)
+        args: [--config=.gitleaks.private.toml]
+        pass_filenames: false
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-case-conflict
+      - id: check-merge-conflict
+      - id: check-symlinks
+      - id: check-toml
+      - id: check-yaml
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+      - id: trailing-whitespace
 
   - repo: local
     hooks:
@@ -29,8 +51,11 @@ repos:
       - id: gitleaks-commit-msg
         name: gitleaks (commit message)
         language: system
-        entry: gitleaks dir --redact --no-banner --log-level=warn --config=.gitleaks.private.toml
         stages: [commit-msg]
+        entry: >-
+          bash -c 'for c in .gitleaks.toml .gitleaks.private.toml; do
+          gitleaks dir --redact --no-banner --log-level=warn --config="$c" "$1" || exit 1;
+          done' --
 
       - id: gitleaks-pre-push
         name: gitleaks (commits being pushed)
@@ -41,9 +66,10 @@ repos:
         # Catches anything committed with --no-verify. Without FROM_REF (new branch
         # with no ancestor on the remote) it scans the whole history being pushed.
         entry: >-
-          bash -c 'gitleaks git --redact --no-banner --log-level=warn
-          --config=.gitleaks.private.toml
-          --log-opts="${PRE_COMMIT_FROM_REF:+$PRE_COMMIT_FROM_REF..}${PRE_COMMIT_TO_REF:-HEAD}"'
+          bash -c 'for c in .gitleaks.toml .gitleaks.private.toml; do
+          gitleaks git --redact --no-banner --log-level=warn --config="$c"
+          --log-opts="${PRE_COMMIT_FROM_REF:+$PRE_COMMIT_FROM_REF..}${PRE_COMMIT_TO_REF:-HEAD}" || exit 1;
+          done'
 
       - id: noreply-identity
         name: author/committer emails are GitHub noreply

@@ -3,36 +3,30 @@
 ## Setup
 
 ```sh
-brew install gitleaks pre-commit shellcheck
+brew install gitleaks pre-commit
 pre-commit install
+git config user.email <id>+<login>@users.noreply.github.com
 ```
 
+Then put the private gitleaks config (internal names; ask a maintainer) at
+`.gitleaks.private.toml`. A symlink to a file outside the repo works and
+covers every worktree. It is git-ignored. Without it every leak hook fails.
+
 The hooks run [gitleaks](https://github.com/gitleaks/gitleaks) on every commit,
-commit message and push; CI runs it again on the full history. Rules are in
-`.gitleaks.toml`. Use a GitHub noreply address as your commit email.
+commit message and push, plus basic hygiene checks. CI runs gitleaks again on
+the full history. Public rules are in `.gitleaks.toml`.
+
+Each gitleaks run uses one config, so the hooks and CI run it twice: once with
+`.gitleaks.toml` and once with `.gitleaks.private.toml`. Keep the private file
+standalone (no `[extend]`). gitleaks silently drops the rules of a config that
+sits three extends deep. After changing it, mirror it to CI:
+
+```sh
+gh secret set GITLEAKS_PRIVATE_CONFIG -R hijiri-sec/microsandbox-workspaces < .gitleaks.private.toml
+```
 
 False positive? Add a `gitleaks:allow` comment on that line.
 
-## Layout
+## Security issues
 
-| Path | What it is |
-|---|---|
-| `orca-plugin.json` | Plugin manifest |
-| `src/microsandbox-workspace.sh` | The recipe: create, suspend, resume, destroy |
-| `recipes/microsandbox.json` | Generated from the script — do not edit |
-| `scripts/build-recipe.sh` | The generator |
-
-Orca runs a plugin's recipe commands from the project's repository and does not
-tell them where the plugin is installed, so each command in
-`recipes/microsandbox.json` carries the whole script. After changing
-`src/microsandbox-workspace.sh`:
-
-```sh
-shellcheck src/*.sh scripts/*.sh
-scripts/build-recipe.sh
-orca plugin validate .
-```
-
-The script must stay self-contained and run on macOS's `/bin/bash` (3.2).
-
-To try it in Orca without publishing: `orca plugin dev load .`
+See [SECURITY.md](SECURITY.md). Do not open public issues for them.

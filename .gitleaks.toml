@@ -6,8 +6,9 @@
 #
 # Internal names (employer, clients, projects, clusters) are NOT listed here --
 # a list of them in a public repository would itself be the leak. They live in a
-# git-ignored .gitleaks.private.toml, which extends this file. See README.md,
-# "Leak guard".
+# git-ignored .gitleaks.private.toml. The hooks and CI run gitleaks once with
+# each file; the private file must NOT [extend] this one (gitleaks silently
+# drops the rules of a config three extends deep). See CONTRIBUTING.md.
 #
 # False positive? Put `gitleaks:allow` in a comment on that line, so the
 # exception is visible in review.
