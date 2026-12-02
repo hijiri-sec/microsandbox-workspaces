@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "declarative",
+  "id": "microsandbox-workspaces",
+  "name": "microsandbox workspaces",
+  "version": "0.1.0",
+  "description": "Run each Orca workspace in its own microsandbox microVM: own kernel, own Docker Engine, deny-by-default network. No Docker needed on the host.",
+  "author": { "name": "hijiri-sec", "url": "https://github.com/hijiri-sec" },
+  "repository": "https://github.com/hijiri-sec/microsandbox-workspaces",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.246" },
+  "contributes": {
+    "vmRecipes": [{ "path": "recipes/microsandbox.json" }]
+  }
+}
