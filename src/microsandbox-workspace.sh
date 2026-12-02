@@ -229,7 +229,7 @@ do_create() {
     need msb "brew install superradcompany/tap/microsandbox"; need jq "brew install jq"; need git "xcode-select --install"
     git -C "$PROJECT_ROOT" rev-parse --git-dir >/dev/null 2>&1 || die "not a git repository: $PROJECT_ROOT"
     [ "${ORCA_RECIPE_RESULT_SCHEMA_VERSION:-1}" = 2 ] || die "this recipe needs Orca's provisioned-root support (schema 2); update Orca"
-    [ -n "${ORCA_REPO_REF_HEAD:-}" ] && [ -n "${ORCA_REPO_BRANCH:-}" ] || die "Orca did not pass ORCA_REPO_REF_HEAD / ORCA_REPO_BRANCH"
+    if [ -z "${ORCA_REPO_REF_HEAD:-}" ] || [ -z "${ORCA_REPO_BRANCH:-}" ]; then die "Orca did not pass ORCA_REPO_REF_HEAD / ORCA_REPO_BRANCH"; fi
     [ -s "$TOKEN_FILE" ] || die "no Claude token at $TOKEN_FILE -- see the plugin README, \"Setup\""
 
     local name root image remote pub
