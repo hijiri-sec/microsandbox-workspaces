@@ -43,7 +43,7 @@ SETTINGS='{}'
 
 # Settings that weaken the sandbox. A repository could use them to undo its own
 # isolation, so they count only in the host settings file.
-HOST_ONLY_KEYS='["allowNetwork","dnsRebindProtection"]'
+HOST_ONLY_KEYS='["allowNetwork","dnsRebindProtection","kubeconfig"]'
 
 # Default egress allowlist: what a workspace needs to run Claude Code, fetch from
 # GitHub, pull from Docker Hub, and install from the common package registries.
@@ -99,7 +99,7 @@ check_settings() {
         def size: type == "string" and test("^[0-9]+[KMGTkmgt]?$");
         def bad(k; ok; want): if has(k) and ((.[k] | ok) | not) then "\"\(k)\" must be \(want)" else empty end;
         [ (keys[] | select(IN("cpus","memory","rootDisk","dockerDisk","allowNetwork","env","postCreate","image",
-                              "portForwards","dnsRebindProtection","relayGraceSeconds") | not) | "unknown key \"\(.)\""),
+                              "portForwards","dnsRebindProtection","relayGraceSeconds","dockerfile","kubeconfig") | not) | "unknown key \"\(.)\""),
           bad("cpus"; type == "number" and . >= 1 and . == floor; "a whole number of at least 1"),
           bad("memory"; size; "a size such as \"8G\""),
           bad("rootDisk"; size; "a size such as \"32G\""),
@@ -108,6 +108,8 @@ check_settings() {
           bad("env"; type == "object" and all(to_entries[]; (.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.value | type | IN("string","number","boolean"))); "an object of NAME: value"),
           bad("postCreate"; type == "string"; "a string"),
           bad("image"; type == "string" and length > 0; "an image reference"),
+          bad("dockerfile"; type == "string" and length > 0; "a path to a Dockerfile"),
+          bad("kubeconfig"; type == "string" and length > 0; "a path to a kubeconfig file"),
           bad("portForwards"; type == "array" and all(.[]; type == "object" and (.localPort | type) == "number" and (.remotePort | type) == "number" and (.remoteHost | type) == "string"); "a list of {localPort, remoteHost, remotePort, label?}"),
           bad("dnsRebindProtection"; type == "boolean"; "true or false"),
           bad("relayGraceSeconds"; type == "number" and . == floor and (. == 0 or (. >= 60 and . <= 604800)); "0, or 60 to 604800")
@@ -124,6 +126,10 @@ load_settings() {
         done
         repo="$(printf '%s' "$repo" | jq -c --argjson h "$HOST_ONLY_KEYS" 'with_entries(select(.key | IN($h[]) | not))')"
         check_settings "$PROJECT_CONFIG" "$repo"
+        # A repository's Dockerfile must be a file in the repository.
+        case "$(printf '%s' "$repo" | jq -r '.dockerfile // ""')" in
+            /*|"~"*|..*|*/../*|*/..) die "$PROJECT_CONFIG: \"dockerfile\" must be a relative path inside the repository" ;;
+        esac
     fi
     if [ -f "$HOST_SETTINGS" ]; then
         host="$(read_json "$HOST_SETTINGS")"
@@ -278,40 +284,76 @@ DOCKERFILE
 
 REFRESH="$(date -u +%Y%m)"
 
-base_image() {
-    local h
-    if command -v shasum >/dev/null 2>&1; then h="$(base_dockerfile | shasum -a 256)"; else h="$(base_dockerfile | sha256sum)"; fi
-    printf 'microsandbox-workspaces/base:%s-%s' "$(printf '%s' "$h" | cut -c1-12)" "$REFRESH"
+sha12() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-12; }
+base_image() { printf 'microsandbox-workspaces/base:%s-%s' "$(base_dockerfile | sha12)" "$REFRESH"; }
+
+# project_image <dockerfile> -- the tag of a project image: the repository name
+# plus a hash of the base image tag and the Dockerfile, so a change of either
+# builds a new image.
+project_image() {
+    printf 'microsandbox-workspaces/%s:%s' \
+        "$(basename "$PROJECT_ROOT" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9_.-]+/-/g; s/^[-.]+//' | cut -c1-40)" \
+        "$({ base_image; cat "$1"; } | sha12)"
 }
 
-# Build the default image inside a docker:dind microVM, then `msb load` it: no
-# Docker on the host. The builder's layer cache lives in a named msb volume.
-# Older base images are removed afterwards unless a sandbox still uses them.
-build_base_image() {
-    local img="$1" lk="$STATE_DIR/build.lock" ctx i old
+# build_image <image> <dockerfile> [<base image>] -- build inside a docker:dind
+# microVM, then `msb load` the result: no Docker on the host. The builder's
+# layer cache lives in a named msb volume. A project image builds FROM $BASE,
+# which is copied into the builder if its Docker does not have it. Older images
+# of the same name are removed afterwards unless a sandbox still uses them.
+build_image() {
+    local img="$1" df="$2" base="${3-}" lk="$STATE_DIR/build.lock" ctx i old
     lock "$lk" "another image build"
     if image_loaded "$img"; then unlock "$lk"; return 0; fi
     ctx="$(cd "$(mktemp -d)" && pwd -P)"   # resolved: msb refuses mounts through a symlink (/var)
     # shellcheck disable=SC2064  # expand now: the trap may fire after this function returns
     trap "msb rm -f $BUILDER >/dev/null 2>&1 || true; rm -rf $(shq "$ctx") $(shq "$lk")" EXIT
-    base_dockerfile > "$ctx/Dockerfile"
-    log "==> Building the workspace image $img (first run after install, update or month change; a few minutes)"
+    cat "$df" > "$ctx/Dockerfile"
+    log "==> Building the workspace image $img (first run after a change or a new month; a few minutes)"
     msb rm -f "$BUILDER" >/dev/null 2>&1 || true
     msb create --name "$BUILDER" -c 4 -m 4G --root-disk 16G \
         --mount-named "microsandbox-workspaces-build-cache:/var/lib/docker:kind=disk,size=40G" \
         --mount-dir "$ctx:/ctx" docker:dind >&2
     msb exec -u root "$BUILDER" -- sh -c 'rm -f /run/docker.pid /run/docker/containerd/containerd.pid; setsid nohup dockerd >/var/log/dockerd.log 2>&1 </dev/null &' >&2
     for i in $(seq 1 60); do msb exec "$BUILDER" -- docker info >/dev/null 2>&1 && break; sleep 1; done
-    msb exec "$BUILDER" -- docker build -q --pull --build-arg "REFRESH=$REFRESH" -t "$img" /ctx >&2 || die "image build failed"
+    if [ -n "$base" ]; then
+        if ! msb exec "$BUILDER" -- docker image inspect "$base" >/dev/null 2>&1; then
+            msb image save -q -o "$ctx/base.tar" "$base" >&2 && msb exec "$BUILDER" -- docker load -q -i /ctx/base.tar >&2
+            rm -f "$ctx/base.tar"
+        fi
+        msb exec "$BUILDER" -- docker build -q --build-arg "BASE=$base" -t "$img" /ctx >&2 || die "image build failed: $df"
+    else
+        msb exec "$BUILDER" -- docker build -q --pull --build-arg "REFRESH=$REFRESH" -t "$img" /ctx >&2 || die "image build failed"
+    fi
     msb exec "$BUILDER" -- docker save -o /ctx/image.tar "$img" >&2
     msb load --input "$ctx/image.tar" >&2
     msb exec "$BUILDER" -- docker image prune -f >/dev/null 2>&1 || true
     msb rm -f "$BUILDER" >/dev/null 2>&1 || true
     rm -rf "$ctx"; unlock "$lk"; trap - EXIT
     log "==> Image ready: $img"
-    for old in $(images | grep '^microsandbox-workspaces/base:' | grep -vxF "$img" || true); do
+    for old in $(images | grep -F "${img%:*}:" | grep -vxF "$img" || true); do
         if msb image rm -q "$old" >/dev/null 2>&1; then log "    removed old image $old"; fi
     done
+}
+
+# workspace_image -- the image for a new workspace: `image` as given, the
+# project image when `dockerfile` is set, else the base image. Builds what is
+# missing.
+workspace_image() {
+    local img df base tmp
+    img="$(cfg image '')"; df="$(cfg dockerfile '')"
+    if [ -n "$img" ]; then printf '%s' "$img"; return 0; fi
+    base="$(base_image)"
+    if ! image_loaded "$base"; then
+        tmp="$(mktemp)"; base_dockerfile > "$tmp"; build_image "$base" "$tmp"; rm -f "$tmp"
+    fi
+    if [ -z "$df" ]; then printf '%s' "$base"; return 0; fi
+    # shellcheck disable=SC2088  # a literal ~/ prefix in the setting
+    case "$df" in /*) ;; '~/'*) df="$HOME/${df#??}" ;; *) df="$PROJECT_ROOT/$df" ;; esac
+    [ -f "$df" ] || die "dockerfile not found: $df"
+    img="$(project_image "$df")"
+    image_loaded "$img" || build_image "$img" "$df" "$base"
+    printf '%s' "$img"
 }
 
 # ---------------------------------------------------------------- pieces -----
@@ -409,6 +451,23 @@ CLAUDESET
     log "==> Copied Claude Code settings: $(printf '%s' "$js" | jq -r 'keys | join(", ")')"
 }
 
+# kube_setup <name> -- copy the host-only `kubeconfig` into the VM as
+# ~/.kube/config. At create and at every resume, so a renewed credential
+# arrives too. Unlike the tokens, this credential is readable in the VM.
+kube_setup() {
+    local f; f="$(cfg kubeconfig '')"
+    [ -n "$f" ] || return 0
+    # shellcheck disable=SC2088  # a literal ~/ prefix in the setting
+    case "$f" in '~/'*) f="$HOME/${f#??}" ;; esac
+    [ -s "$f" ] || { log "    WARNING: kubeconfig not found: $f"; return 0; }
+    # shellcheck disable=SC2016  # $HOME expands in the VM
+    if ssh_ws "$1" 'mkdir -p "$HOME/.kube" && chmod 700 "$HOME/.kube" && cat > "$HOME/.kube/config" && chmod 600 "$HOME/.kube/config"' < "$f" >&2; then
+        log "==> Copied kubeconfig $f"
+    else
+        log "    WARNING: could not copy kubeconfig $f"
+    fi
+}
+
 # Git identity from the host, Claude Code's per-folder trust prompts pre-approved
 # (an agent Orca starts would otherwise wait on a keypress), then postCreate.
 workspace_setup() {
@@ -436,6 +495,7 @@ git config --global --add "url.https://$1/.insteadOf" "ssh://git@$1/"
 GITCRED
     done
     claude_settings "$name"
+    kube_setup "$name"
     pc="$(cfg postCreate '')"
     if [ -n "$pc" ]; then
         log "==> Running postCreate"
@@ -457,8 +517,7 @@ do_create() {
     # Credentials in an https remote URL stay on the host.
     remote="$(git -C "$root" remote get-url origin 2>/dev/null | sed -E 's#^([Hh][Tt][Tt][Pp][Ss]?://)[^/@]*@#\1#' || true)"
     sandbox_exists "$name" && die "sandbox '$name' already exists -- delete the workspace first"
-    image="$(cfg image '')"
-    if [ -z "$image" ]; then image="$(base_image)"; image_loaded "$image" || build_base_image "$image"; fi
+    image="$(workspace_image)"
 
     local pub
     pub="$(cut -d' ' -f1-2 "$(ssh_identity).pub")"
@@ -528,6 +587,7 @@ do_resume() {
     log "==> Starting '$name'"
     sandbox_running "$name" || start_vm "$name"
     bring_up "$name"
+    kube_setup "$name"
     emit_result "$name" "$root"
 }
 

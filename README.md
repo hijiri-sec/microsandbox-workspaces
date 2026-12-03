@@ -190,9 +190,9 @@ from the level below:
 
 There are two exceptions:
 
-- `allowNetwork` and `dnsRebindProtection` make the sandbox less safe. Thus
-  only `settings.json` can set them (levels 1 and 3). The plugin ignores them
-  in the file of a repository and shows a warning.
+- `allowNetwork`, `dnsRebindProtection` and `kubeconfig` make the sandbox
+  less safe. Thus only `settings.json` can set them (levels 1 and 3). The
+  plugin ignores them in the file of a repository and shows a warning.
 - The `allowNetwork` lists of the levels add up. A level does not replace the
   list of a lower level. A workspace gets the built-in hosts, the global hosts,
   and the hosts of its project.
@@ -241,11 +241,78 @@ A key that no level sets gets the default value from this table:
 | `env` | `{}` | Environment variables for the workspace. Do not put secrets here |
 | `postCreate` | none | A shell command. It runs one time in the new checkout, in the VM |
 | `image` | built-in | Your own OCI image, to use in place of the built-in image. The image needs a user `agent` (uid 1000) with `git`, `jq` and Claude Code |
+| `dockerfile` | none | A Dockerfile that adds tools to the built-in image. See [Project tools](#project-tools). `image` wins over `dockerfile` |
+| `kubeconfig` | none | Only in `settings.json`. A kubeconfig file that the VM gets as `~/.kube/config`. See [Kubernetes access](#kubernetes-access) |
 | `portForwards` | `[]` | `[{localPort, remoteHost, remotePort, label?}]`. Orca shows them in its Ports panel |
 | `relayGraceSeconds` | `10800` | How long Orca keeps a detached session alive: 0, or 60 to 604800 |
 
 The create stops if a file has incorrect JSON, an unknown key, or a value of
 the wrong type. The message names the problem.
+
+### Project tools
+
+The built-in image has no language tools. To add tools for a project, write
+a Dockerfile and set its path in `dockerfile`. Start the Dockerfile with these
+two lines:
+
+```dockerfile
+ARG BASE
+FROM ${BASE}
+```
+
+`BASE` is the built-in image. The plugin builds your image one time, in its
+builder VM. Workspaces then start from it in seconds. The plugin builds the
+image again when the Dockerfile changes, and when the built-in image changes
+(each month).
+
+Obey these rules:
+
+- Download the arm64 build of each tool. The VM is arm64.
+- Do not use `COPY` or `ADD` with local files. The build gets only the
+  Dockerfile.
+- Switch back to `USER agent` at the end.
+
+The builder VM has full network access. Thus the downloads in the Dockerfile
+need no `allowNetwork` entry.
+
+Where to keep the Dockerfile:
+
+- In the repository: set a path relative to the repository root in
+  `.microsandbox-workspace.json`, for example `"dockerfile": ".microsandbox/Dockerfile"`.
+  The path must stay in the repository.
+- On your machine: set an absolute path or a path that starts with `~/` in
+  `settings.json`. Use this for a repository that you do not want to change.
+
+The first workspace after a change builds the image. This takes some minutes.
+
+### Kubernetes access
+
+To use `kubectl` in the VM, set `kubeconfig` in `settings.json` to a
+kubeconfig file on your machine:
+
+```json
+{
+  "projects": {
+    "/Users/me/src/my-project": {
+      "kubeconfig": "~/kubeconfig/dev-cluster",
+      "allowNetwork": ["192.0.2.10:6443"]
+    }
+  }
+}
+```
+
+Do not give the VM an admin or production kubeconfig. Code in the VM can read
+the file and use its credential. Use a kubeconfig with one context for a
+development cluster, with RBAC rights for one namespace only.
+
+The plugin copies the file to `~/.kube/config` in the VM. It copies it again
+at each resume, so a renewed credential gets into the VM. Put `kubectl` into
+the image with a [Dockerfile](#project-tools).
+
+Add the API server of the cluster to `allowNetwork` as `host:port`. The VM
+sends its traffic through your machine. Thus a cluster that your machine
+reaches over a VPN works too. If the host name of the API server has a
+private address, also set `dnsRebindProtection` to `false`.
 
 ## How it works
 
@@ -288,6 +355,8 @@ The plugin keeps these files on your machine:
   the SSH key that the plugin uses to reach its VMs.
 - The workspace image is `microsandbox-workspaces/base:<hash>-<yyyymm>` in
   `msb image ls`.
+- A project image from a `dockerfile` is
+  `microsandbox-workspaces/<repository name>:<hash>` in `msb image ls`.
 - The build cache of the image is the msb volume
   `microsandbox-workspaces-build-cache`.
 
@@ -317,6 +386,9 @@ workspaces keep their image.
   commit in the VM and push from the host after the rescue.
 - Containers that you build in the VM can also reach only the allowlisted
   hosts.
+- The credential in a `kubeconfig` is readable in the VM, unlike the Claude
+  token and the Git tokens. Code in the VM can copy it and use it after the
+  workspace is gone, until the credential expires or you revoke it.
 
 ## License
 
