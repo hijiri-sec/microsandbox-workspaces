@@ -4,7 +4,7 @@
   "execution": "declarative",
   "id": "microsandbox-workspaces",
   "name": "microsandbox workspaces",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Run each Orca workspace in its own microsandbox microVM: own kernel, own Docker Engine, deny-by-default network. No Docker needed on the host.",
   "author": {
     "name": "hijiri-sec",

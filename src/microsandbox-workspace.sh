@@ -32,7 +32,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 STATE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/microsandbox-workspaces"
 TOKEN_FILE="$STATE_DIR/claude-token"
 GH_TOKEN_FILE="$STATE_DIR/github-token"
-GH_HOSTS="github.com,api.github.com"
+GIT_TOKEN_DIR="$STATE_DIR/git-tokens"
 SSH_KEY="$STATE_DIR/ssh/id_ed25519"
 HOST_SETTINGS="$STATE_DIR/settings.json"
 PROJECT_ROOT="$(pwd -P)"
@@ -154,10 +154,10 @@ sandbox_name() {
         | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9_.-]+/-/g; s/^-+//; s/-+$//' | cut -c1-63
 }
 
-sandbox_exists()  { msb ls -q 2>/dev/null | grep -qxF "$1"; }
-sandbox_running() { msb ls --running -q 2>/dev/null | grep -qxF "$1"; }
+sandbox_exists()  { grep -qxF "$1" <<< "$(msb ls -q 2>/dev/null)"; }
+sandbox_running() { grep -qxF "$1" <<< "$(msb ls --running -q 2>/dev/null)"; }
 images()          { msb image ls 2>/dev/null | awk 'NR > 1 {print $1}'; }
-image_loaded()    { images | grep -qxF "$1"; }
+image_loaded()    { grep -qxF "$1" <<< "$(images)"; }
 
 ssh_identity() {
     if [ ! -f "$SSH_KEY" ]; then
@@ -190,26 +190,56 @@ known_hosts_set() {
 
 # The tokens are exported into this process only, for msb to read; the VM gets
 # placeholders. msb re-reads them at every start, so resume and destroy need
-# them too. The GitHub token is optional (github-token); a VM created with it
-# cannot start once the file is gone.
+# them too. Git tokens are optional: github-token for github.com, and
+# git-tokens/<host> for any other Git server. A VM created with a Git token
+# cannot start once its file is gone.
 token_file_ok() {
     [ -s "$1" ] || return 1
     [ -n "$(find "$1" -perm 0600)" ] || log "    WARNING: $1 should be mode 600"
 }
+
+# git_token_hosts -- the Git hosts that have a token, one per line.
+git_token_hosts() {
+    {
+        [ ! -s "$GH_TOKEN_FILE" ] || echo github.com
+        [ ! -d "$GIT_TOKEN_DIR" ] || find "$GIT_TOKEN_DIR" -mindepth 1 -maxdepth 1 -type f -size +0c -exec basename {} \;
+    } | grep -E '^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$' | sort -u || true
+}
+git_token_file() {
+    if [ "$1" = github.com ] && [ -s "$GH_TOKEN_FILE" ]; then printf '%s' "$GH_TOKEN_FILE"; else printf '%s/%s' "$GIT_TOKEN_DIR" "$1"; fi
+}
+# The VM environment variable that holds the placeholder. GH_TOKEN for GitHub,
+# so that the gh CLI in the VM uses it too.
+git_token_var() {
+    if [ "$1" = github.com ]; then printf GH_TOKEN; else printf 'GIT_TOKEN_%s' "$(printf '%s' "$1" | tr 'a-z.-' 'A-Z__')"; fi
+}
+# The user name git sends with the token: GitHub wants x-access-token; GitLab
+# and most other servers accept oauth2.
+git_token_user() { if [ "$1" = github.com ]; then printf x-access-token; else printf oauth2; fi; }
+git_token_secret_hosts() { if [ "$1" = github.com ]; then printf 'github.com,api.github.com'; else printf '%s' "$1"; fi; }
+
 # start_vm <name> -- msb start with the tokens; a clear error if the VM was
-# created with a GitHub token that is no longer there.
+# created with a Git token that is no longer there.
 start_vm() {
-    if [ ! -s "$GH_TOKEN_FILE" ] && msb inspect --format json "$1" 2>/dev/null \
-            | jq -e '[.config.network.secrets.secrets[]?.env_var] | index("GH_TOKEN")' >/dev/null 2>&1; then
-        die "'$1' was created with a GitHub token, and $GH_TOKEN_FILE is gone. Put a token there again to start it."
-    fi
+    local need have v
+    need="$(msb inspect --format json "$1" 2>/dev/null | jq -r '.config.network.secrets.secrets[]?.env_var | select(test("^(GH_TOKEN|GIT_TOKEN_.+)$"))' 2>/dev/null || true)"
+    have="$(for v in $(git_token_hosts); do git_token_var "$v"; echo; done)"
+    for v in $need; do
+        grep -qxF "$v" <<< "$have" \
+            || die "'$1' was created with a Git token (\$$v) whose file is no longer in $STATE_DIR. Put the token back to start it."
+    done
     with_token msb start "$1" >&2
 }
 with_token() {
     token_file_ok "$TOKEN_FILE" || die "no Claude token at $TOKEN_FILE -- see the plugin README, \"Setup\""
-    local gh=""
-    if token_file_ok "$GH_TOKEN_FILE"; then gh="$(tr -d '[:space:]' < "$GH_TOKEN_FILE")"; fi
-    CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")" GH_TOKEN="$gh" "$@"
+    (
+        CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"; export CLAUDE_CODE_OAUTH_TOKEN
+        for h in $(git_token_hosts); do
+            f="$(git_token_file "$h")"; token_file_ok "$f" || continue
+            export "$(git_token_var "$h")=$(tr -d '[:space:]' < "$f")"
+        done
+        exec "$@"
+    )
 }
 
 # ---------------------------------------------------------------- image ------
@@ -288,6 +318,10 @@ build_base_image() {
 net_rules() {
     local h rules="allow@dns"
     for h in $DEFAULT_ALLOW; do rules="$rules,allow@$h:tcp:443"; done
+    # A host with a Git token on this machine is allowed too.
+    for h in $(git_token_hosts); do
+        [ "$h" = github.com ] || rules="$rules,allow@$h:tcp:443"
+    done
     for h in $(cfg_json allowNetwork '[]' | jq -r '.[]'); do
         case "$h" in
             */*|*:*:*) rules="$rules,allow@$h" ;;              # CIDR or full rule target
@@ -388,16 +422,19 @@ cfg="$HOME/.claude.json"; [ -f "$cfg" ] || printf '{}' > "$cfg"
 jq --arg p "$1" '.projects[$p] = ((.projects[$p] // {}) + {hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true})' "$cfg" > "$cfg.tmp" \
   && mv "$cfg.tmp" "$cfg" && chmod 600 "$cfg"
 TRUST
-    # With a GitHub token, git in the VM answers GitHub's credential prompt with
-    # the placeholder in $GH_TOKEN; msb puts the real token into the request.
-    # SSH remotes go over HTTPS, because port 22 is not on the allowlist.
-    if [ -s "$GH_TOKEN_FILE" ]; then
-        ssh_ws "$name" "sh -s" >&2 <<'GITCRED' || log "    WARNING: could not set up the GitHub credential"
-git config --global credential.https://github.com.helper '!f() { [ "$1" = get ] && [ -n "$GH_TOKEN" ] && printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
-git config --global url.https://github.com/.insteadOf git@github.com:
-git config --global --add url.https://github.com/.insteadOf ssh://git@github.com/
+    # For each Git token, git in the VM answers the host's credential prompt with
+    # the placeholder in the token's variable; msb puts the real token into the
+    # request. SSH remotes go over HTTPS, because port 22 is not on the allowlist.
+    local h
+    for h in $(git_token_hosts); do
+        ssh_ws "$name" "sh -s $(shq "$h") $(shq "$(git_token_user "$h")") $(shq "$(git_token_var "$h")")" >&2 <<'GITCRED' \
+            || log "    WARNING: could not set up the Git credential for $h"
+helper=$(printf '!f() { [ "$1" = get ] && [ -n "$%s" ] && printf "username=%s\\npassword=%%s\\n" "$%s"; }; f' "$3" "$2" "$3")
+git config --global "credential.https://$1.helper" "$helper"
+git config --global --add "url.https://$1/.insteadOf" "git@$1:"
+git config --global --add "url.https://$1/.insteadOf" "ssh://git@$1/"
 GITCRED
-    fi
+    done
     claude_settings "$name"
     pc="$(cfg postCreate '')"
     if [ -n "$pc" ]; then
@@ -438,10 +475,11 @@ do_create() {
            --mount-owned "/var/lib/docker:kind=disk,size=$(cfg dockerDisk 30G)"
            --net-default-egress deny --net-strict false --net-rule "$(net_rules)"
            --secret "CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com")
-    if [ -s "$GH_TOKEN_FILE" ]; then
-        flags+=(--secret "GH_TOKEN@$GH_HOSTS")
-        log "==> GitHub token found: git push to GitHub works in the VM"
-    fi
+    local th
+    for th in $(git_token_hosts); do
+        flags+=(--secret "$(git_token_var "$th")@$(git_token_secret_hosts "$th")")
+        log "==> Git token for $th: fetch and push work in the VM"
+    done
     [ "$(cfg image '')" = "" ] && flags+=(--pull never)
     [ "$(cfg dnsRebindProtection true)" = false ] && flags+=(--no-dns-rebind-protection)
     local kv

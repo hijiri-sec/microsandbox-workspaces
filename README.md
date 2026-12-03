@@ -31,8 +31,8 @@ release.
   allowlist. The allowlist is a built-in list plus the hosts that you add on
   your machine (Setup, step 4). A repository cannot add hosts.
 - **Tokens stay out of the VM.** microsandbox keeps the Claude token and the
-  optional GitHub token on the host. It puts each token only into requests to
-  its own hosts (`api.anthropic.com`, `github.com`, `api.github.com`). The VM
+  optional Git tokens on the host. It puts each token only into requests to
+  its own hosts (`api.anthropic.com`, or the Git server of the token). The VM
   sees placeholders.
 - **No lost work on delete.** Before the plugin removes a VM, it copies every
   branch and all uncommitted work into your local repository. The copies go
@@ -74,31 +74,41 @@ mkdir -p ~/.config/microsandbox-workspaces && chmod 700 ~/.config/microsandbox-w
 To change the token, write the new token into the file. Running workspaces
 use the new token when they start the next time.
 
-**3. Optional: store a GitHub token.** Without it, the VM cannot push to
-GitHub, and the environment check of Orca reports that a dry-run push failed.
-With it, `git push` to `github.com` works in the VM. The VM gets only a
-placeholder: microsandbox puts the real token into requests to `github.com`
-and `api.github.com`.
+**3. Optional: store Git tokens.** Without a token, the VM cannot fetch from
+a private repository or push. The environment check of Orca then reports that
+it cannot reach `origin`, or that a dry-run push failed. With a token, `git
+fetch` and `git push` to that Git server work in the VM. The VM gets only a
+placeholder: microsandbox puts the real token into requests to that server.
 
-Use a fine-grained personal access token:
+Use one token for each Git server:
 
-1. On GitHub, open *Settings → Developer settings → Fine-grained tokens*.
-2. Give the token access only to the repositories that you work on.
-3. Give it the permission *Contents: Read and write*.
+| Server | File in `~/.config/microsandbox-workspaces/` | Token | User name that git sends |
+|---|---|---|---|
+| GitHub | `github-token` | Fine-grained personal access token with *Contents: Read and write* | `x-access-token` |
+| Other server, for example GitLab | `git-tokens/<host>`, for example `git-tokens/gitlab.example.com` | Personal access token with `read_repository` and `write_repository` | `oauth2` |
 
-Save the token the same way as the Claude token:
+For GitHub, give the token access only to the repositories that you work on
+(*Settings → Developer settings → Fine-grained tokens*). For GitLab, create
+the token under *User settings → Access tokens*.
+
+Save a token the same way as the Claude token:
 
 ```sh
 (umask 077; read -rs t && printf '%s\n' "$t" > ~/.config/microsandbox-workspaces/github-token)
+mkdir -p ~/.config/microsandbox-workspaces/git-tokens
+(umask 077; read -rs t && printf '%s\n' "$t" > ~/.config/microsandbox-workspaces/git-tokens/gitlab.example.com)
 ```
 
-Code in the VM can use the token for all actions that its permissions allow.
+The host of a token file goes on the allowlist automatically. You do not add
+it in step 4.
+
+Code in the VM can use a token for all actions that its permissions allow.
 It cannot read the token. Thus keep the permissions small.
 
-The token applies to workspaces that you create after you save it. If you
-delete the file, workspaces that were created with a token do not start.
-Remote URLs in the form `git@github.com:` work too: in the VM, git uses HTTPS
-for them. Other Git servers (GitLab, GitHub Enterprise) are not supported.
+A token applies to workspaces that you create after you save it. If you
+delete the file, workspaces that were created with that token do not start.
+Remote URLs in the form `git@<host>:` work too: in the VM, git uses HTTPS for
+them. A server that needs a user name other than `oauth2` is not supported.
 
 **4. Allow the hosts that your projects need.** A workspace can reach only
 these hosts (HTTPS, port 443), plus DNS:
@@ -302,9 +312,9 @@ workspaces keep their image.
     from all users with an account.
 
   Thus, code in the VM can leak the data in the VM.
-- To push from the VM, store a GitHub token (Setup, step 3). The plugin
-  supplies no credentials for other Git servers. For them, commit in the VM
-  and push from the host after the rescue.
+- To fetch from a private repository or push from the VM, store a Git token
+  (Setup, step 3). For a server that needs a user name other than `oauth2`,
+  commit in the VM and push from the host after the rescue.
 - Containers that you build in the VM can also reach only the allowlisted
   hosts.
 
