@@ -96,11 +96,49 @@ defaults for that project:
 | `rootDisk`, `dockerDisk` | `32G`, `30G` | Size of the VM's disk and of Docker's disk |
 | `allowNetwork` | `[]` | Extra hosts the VM may reach: `host` (port 443), `host:port`, or a CIDR |
 | `env` | `{}` | Environment variables for the workspace (not for secrets) |
+| `secrets` | `{}` | `{"NAME": ["host", ...]}`: host-side secrets, see below |
 | `postCreate` | — | Shell command run once in the new checkout |
 | `image` | built-in | Your own OCI image instead of the built-in one. It needs a user `agent` (uid 1000) with `git`, `jq` and Claude Code |
 | `portForwards` | `[]` | `[{localPort, remoteHost, remotePort, label?}]` shown in Orca's Ports panel |
 | `dnsRebindProtection` | `true` | Set `false` if an allowed host resolves to a private address (e.g. over VPN) |
 | `relayGraceSeconds` | `10800` | How long Orca keeps a detached session alive (0, or 60–604800) |
+
+### Project secrets
+
+A secret works like the Claude token: the VM gets the variable `NAME` with a
+placeholder in it, and microsandbox puts in the real value only in HTTPS
+requests to the listed hosts. It replaces the placeholder in request headers,
+and also inside `Authorization: Basic` credentials, so `docker login` works.
+The repository names the secret and its hosts. The value stays on your machine:
+
+```json
+{
+  "allowNetwork": ["registry.example.com"],
+  "env": { "REGISTRY_USER": "robot$ci" },
+  "secrets": { "REGISTRY_PASSWORD": ["registry.example.com"] }
+}
+```
+
+```sh
+mkdir -p ~/.config/microsandbox-workspaces/secrets
+(umask 077; read -rs v && printf '%s\n' "$v" > ~/.config/microsandbox-workspaces/secrets/REGISTRY_PASSWORD)
+```
+
+Then, in the workspace:
+
+```sh
+printf '%s' "$REGISTRY_PASSWORD" | docker login registry.example.com -u "$REGISTRY_USER" --password-stdin
+```
+
+- A secret host must also be reachable, so put it in `allowNetwork` too.
+- Create fails if a listed secret has no file. Like the Claude token, the value
+  is read again at every start, so overwrite the file to rotate it.
+- The file name is the variable name, and all projects share the directory.
+- What the server sends back is not protected. A registry returns a
+  short-lived bearer token for the real password, and the VM can see that
+  token.
+- Substitution needs HTTPS on port 443 (microsandbox intercepts TLS for those
+  hosts). A plain-HTTP registry gets the placeholder.
 
 ## How it works
 

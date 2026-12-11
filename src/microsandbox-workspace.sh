@@ -15,7 +15,8 @@
 #   * The repository is cloned inside the VM from a read-only mount of the host
 #     checkout; Orca's provisioned-root mode makes that clone the workspace.
 #   * The Claude token is a host-side msb secret bound to api.anthropic.com: the
-#     VM only ever holds a placeholder.
+#     VM only ever holds a placeholder. Project secrets (`secrets`) work the same
+#     way, with their values in $STATE_DIR/secrets/<NAME>.
 #   * Egress is deny-by-default with an allowlist.
 #   * destroy copies every branch and uncommitted work back into the host repo
 #     (refs/orca-rescue/<sandbox>/) before removing the VM.
@@ -26,6 +27,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
 STATE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/microsandbox-workspaces"
 TOKEN_FILE="$STATE_DIR/claude-token"
+SECRETS_DIR="$STATE_DIR/secrets"
 SSH_KEY="$STATE_DIR/ssh/id_ed25519"
 PROJECT_ROOT="$(pwd -P)"
 PROJECT_CONFIG="$PROJECT_ROOT/.microsandbox-workspace.json"
@@ -84,12 +86,43 @@ ssh_ws() {
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes "$WS_USER@$name" "$@"
 }
 
-# The token is exported into this process only, for msb to read; the VM gets a
-# placeholder. msb re-reads it at every start, so resume and destroy need it too.
-with_token() {
+valid_env_name() { local re='^[A-Za-z_][A-Za-z0-9_]*$'; [[ $1 =~ $re ]]; }
+
+# with_secrets <cmd...> -- run cmd with the Claude token and every value in
+# $SECRETS_DIR in its environment, for msb to read; the VM gets placeholders.
+# msb re-reads them at every start, so resume and destroy need them too. All
+# files are exported (msb takes only the names bound at create), so a later edit
+# of the project's `secrets` cannot strand a running workspace.
+with_secrets() {
     [ -s "$TOKEN_FILE" ] || die "no Claude token at $TOKEN_FILE -- see the plugin README, \"Setup\""
     [ -n "$(find "$TOKEN_FILE" -perm 0600)" ] || log "    WARNING: $TOKEN_FILE should be mode 600"
-    CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")" "$@"
+    (
+        CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"; export CLAUDE_CODE_OAUTH_TOKEN
+        local f n v
+        for f in "$SECRETS_DIR"/*; do
+            [ -f "$f" ] || continue
+            n="$(basename "$f")"
+            if ! valid_env_name "$n" || [ "$n" = CLAUDE_CODE_OAUTH_TOKEN ]; then continue; fi
+            v="$(tr -d '\r\n' < "$f")"; export "$n=$v"
+        done
+        "$@"
+    )
+}
+
+# secret_rules -- one NAME@host[,host...] per line from the project's `secrets`
+# ({"NAME": ["host", ...]}), validated, each with a value file on the host.
+secret_rules() {
+    local s n h re='^(\*\.)?[A-Za-z0-9.-]+(,(\*\.)?[A-Za-z0-9.-]+)*$'
+    cfg_json secrets '{}' | jq -e 'type == "object"' >/dev/null || die "secrets: must be an object of NAME: [host, ...]"
+    while IFS= read -r s; do
+        [ -n "$s" ] || continue
+        n="${s%%@*}"; h="${s#*@}"
+        if ! valid_env_name "$n" || [ "$n" = CLAUDE_CODE_OAUTH_TOKEN ]; then die "secrets: '$n' is not a usable variable name"; fi
+        [[ $h =~ $re ]] || die "secrets.$n: needs a non-empty list of host names"
+        [ -s "$SECRETS_DIR/$n" ] || die "secrets.$n: no value at $SECRETS_DIR/$n -- see the plugin README, \"Project secrets\""
+        [ -n "$(find "$SECRETS_DIR/$n" -perm 0600)" ] || log "    WARNING: $SECRETS_DIR/$n should be mode 600"
+        printf '%s\n' "$n@$h"
+    done < <(cfg_json secrets '{}' | jq -r 'to_entries[] | "\(.key)@\(.value | if type == "array" then map(tostring) | join(",") else "" end)"')
 }
 
 # ---------------------------------------------------------------- image ------
@@ -249,14 +282,16 @@ do_create() {
            --secret "CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com")
     [ "$(cfg image '')" = "" ] && flags+=(--pull never)
     [ "$(cfg dnsRebindProtection true)" = false ] && flags+=(--no-dns-rebind-protection)
-    local kv
+    local kv rules r
+    rules="$(secret_rules)"
+    while IFS= read -r r; do [ -z "$r" ] || flags+=(--secret "$r"); done <<< "$rules"
     for kv in $(cfg_json env '{}' | jq -r 'to_entries[] | "\(.key)=\(.value)" | @base64'); do
         flags+=(-e "$(printf '%s' "$kv" | base64 --decode 2>/dev/null || printf '%s' "$kv" | base64 -D)")
     done
 
     trap 'if [ $? -ne 0 ]; then log "--- create failed; removing $name"; msb rm -f "$name" >/dev/null 2>&1 || true; fi' EXIT
     log "==> Creating microVM '$name' from $image"
-    with_token msb create "${flags[@]}" "$image" >&2
+    with_secrets msb create "${flags[@]}" "$image" >&2
     msb exec -u root "$name" -- sh -c "mkdir -p $(shq "$(dirname "$root")") && chown $WS_USER:$WS_USER $(shq "$(dirname "$root")")" >&2
     bring_up "$name"
 
@@ -289,7 +324,7 @@ do_resume() {
     root="$(printf '%s' "$payload" | jq -r '.recipeResult.connection.projectRoot // empty')"; [ -n "$root" ] || root="$PROJECT_ROOT"
     sandbox_exists "$name" || die "sandbox '$name' no longer exists -- recreate the workspace"
     log "==> Starting '$name'"
-    sandbox_running "$name" || with_token msb start "$name" >&2
+    sandbox_running "$name" || with_secrets msb start "$name" >&2
     bring_up "$name"
     emit_result "$name" "$root"
 }
@@ -307,7 +342,7 @@ do_destroy() {
         log "==> '$name' is already gone"
     else
         log "==> Rescuing work from '$name'"
-        sandbox_running "$name" || with_token msb start "$name" >&2
+        sandbox_running "$name" || with_secrets msb start "$name" >&2
         ssh_ws "$name" "cd $(shq "$root") 2>/dev/null || exit 0
             if [ -n \"\$(git status --porcelain)\" ]; then
                 idx=\$(mktemp); cp .git/index \"\$idx\" 2>/dev/null || true
