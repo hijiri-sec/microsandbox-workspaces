@@ -16,7 +16,8 @@
 #     made on the host, mounted read-only, cloned inside the VM, then deleted.
 #     Orca's provisioned-root mode makes that clone the workspace.
 #   * The Claude token is a host-side msb secret bound to api.anthropic.com: the
-#     VM only ever holds a placeholder.
+#     VM only ever holds a placeholder. Git tokens and the host-only `secrets`
+#     setting work the same way.
 #   * Egress is deny-by-default with an allowlist. Settings that widen it are
 #     read only from the host, never from the repository.
 #   * destroy copies every branch and uncommitted work back into the host repo
@@ -33,6 +34,7 @@ STATE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/microsandbox-workspaces"
 TOKEN_FILE="$STATE_DIR/claude-token"
 GH_TOKEN_FILE="$STATE_DIR/github-token"
 GIT_TOKEN_DIR="$STATE_DIR/git-tokens"
+SECRETS_DIR="$STATE_DIR/secrets"
 SSH_KEY="$STATE_DIR/ssh/id_ed25519"
 HOST_SETTINGS="$STATE_DIR/settings.json"
 PROJECT_ROOT="$(pwd -P)"
@@ -43,7 +45,7 @@ SETTINGS='{}'
 
 # Settings that weaken the sandbox. A repository could use them to undo its own
 # isolation, so they count only in the host settings file.
-HOST_ONLY_KEYS='["allowNetwork","dnsRebindProtection","kubeconfig"]'
+HOST_ONLY_KEYS='["allowNetwork","dnsRebindProtection","kubeconfig","secrets"]'
 
 # Default egress allowlist: what a workspace needs to run Claude Code, fetch from
 # GitHub, pull from Docker Hub, and install from the common package registries.
@@ -99,7 +101,7 @@ check_settings() {
         def size: type == "string" and test("^[0-9]+[KMGTkmgt]?$");
         def bad(k; ok; want): if has(k) and ((.[k] | ok) | not) then "\"\(k)\" must be \(want)" else empty end;
         [ (keys[] | select(IN("cpus","memory","rootDisk","dockerDisk","allowNetwork","env","postCreate","image",
-                              "portForwards","dnsRebindProtection","relayGraceSeconds","dockerfile","kubeconfig") | not) | "unknown key \"\(.)\""),
+                              "portForwards","dnsRebindProtection","relayGraceSeconds","dockerfile","kubeconfig","secrets") | not) | "unknown key \"\(.)\""),
           bad("cpus"; type == "number" and . >= 1 and . == floor; "a whole number of at least 1"),
           bad("memory"; size; "a size such as \"8G\""),
           bad("rootDisk"; size; "a size such as \"32G\""),
@@ -112,6 +114,10 @@ check_settings() {
           bad("kubeconfig"; type == "string" and length > 0; "a path to a kubeconfig file"),
           bad("portForwards"; type == "array" and all(.[]; type == "object" and (.localPort | type) == "number" and (.remotePort | type) == "number" and (.remoteHost | type) == "string"); "a list of {localPort, remoteHost, remotePort, label?}"),
           bad("dnsRebindProtection"; type == "boolean"; "true or false"),
+          bad("secrets"; type == "object" and all(to_entries[];
+                  (.key | test("^[A-Za-z_][A-Za-z0-9_]*$") and (test("^(CLAUDE_CODE_OAUTH_TOKEN|GH_TOKEN|GIT_TOKEN_.*)$") | not))
+                  and (.value | type == "array" and length > 0 and all(.[]; type == "string" and test("^(\\*\\.)?[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$"))));
+              "an object of NAME: [host, ...], not a plugin token name"),
           bad("relayGraceSeconds"; type == "number" and . == floor and (. == 0 or (. >= 60 and . <= 604800)); "0, or 60 to 604800")
         ] | join("; ")')"
     [ -z "$errs" ] || die "$1: $errs"
@@ -137,12 +143,17 @@ load_settings() {
         check_settings "$HOST_SETTINGS" "$(printf '%s' "$host" | jq -c 'del(.projects)')"
         check_settings "$HOST_SETTINGS, projects[\"$PROJECT_ROOT\"]" "$(printf '%s' "$host" | jq -c --arg p "$PROJECT_ROOT" '.projects[$p] // {}')"
     fi
-    # allowNetwork adds up: the top-level hosts plus the project's own.
+    # allowNetwork and secrets add up: the top-level entries plus the project's own.
     SETTINGS="$(jq -n -c --argjson r "$repo" --argjson h "$host" --arg p "$PROJECT_ROOT" '
         ($h | del(.projects)) as $top | ($h.projects[$p] // {}) as $proj
         | $top + $r + $proj
         | if ($top | has("allowNetwork")) or ($proj | has("allowNetwork"))
-          then .allowNetwork = (($top.allowNetwork // []) + ($proj.allowNetwork // []) | unique) else . end')"
+          then .allowNetwork = (($top.allowNetwork // []) + ($proj.allowNetwork // []) | unique) else . end
+        | if ($top | has("secrets")) or ($proj | has("secrets"))
+          then .secrets = (($top.secrets // {}) + ($proj.secrets // {})) else . end')"
+    local n
+    n="$(printf '%s' "$SETTINGS" | jq -r '[(.secrets // {} | keys[]) as $k | select(.env // {} | has($k)) | $k][0] // empty')"
+    [ -z "$n" ] || die "\"$n\" is in both \"secrets\" and \"env\""
 }
 
 # cfg <key> <fallback> -- a scalar setting as text.
@@ -224,18 +235,27 @@ git_token_var() {
 git_token_user() { if [ "$1" = github.com ]; then printf x-access-token; else printf oauth2; fi; }
 git_token_secret_hosts() { if [ "$1" = github.com ]; then printf 'github.com,api.github.com'; else printf '%s' "$1"; fi; }
 
-# start_vm <name> -- msb start with the tokens; a clear error if the VM was
-# created with a Git token that is no longer there.
+# secret_names -- the names that have a value in $SECRETS_DIR, one per line.
+secret_names() {
+    [ ! -d "$SECRETS_DIR" ] || find "$SECRETS_DIR" -mindepth 1 -maxdepth 1 -type f -size +0c -exec basename {} \; \
+        | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' | grep -vE '^(CLAUDE_CODE_OAUTH_TOKEN|GH_TOKEN|GIT_TOKEN_.*)$' | sort -u || true
+}
+
+# start_vm <name> -- msb start with the tokens and secrets; a clear error if the
+# VM was created with a Git token or a secret that is no longer there.
 start_vm() {
     local need have v
-    need="$(msb inspect --format json "$1" 2>/dev/null | jq -r '.config.network.secrets.secrets[]?.env_var | select(test("^(GH_TOKEN|GIT_TOKEN_.+)$"))' 2>/dev/null || true)"
-    have="$(for v in $(git_token_hosts); do git_token_var "$v"; echo; done)"
+    need="$(msb inspect --format json "$1" 2>/dev/null | jq -r '.config.network.secrets.secrets[]?.env_var | select(. != "CLAUDE_CODE_OAUTH_TOKEN")' 2>/dev/null || true)"
+    have="$(for v in $(git_token_hosts); do git_token_var "$v"; echo; done; secret_names)"
     for v in $need; do
         grep -qxF "$v" <<< "$have" \
-            || die "'$1' was created with a Git token (\$$v) whose file is no longer in $STATE_DIR. Put the token back to start it."
+            || die "'$1' was created with a token or secret (\$$v) whose file is no longer in $STATE_DIR. Put it back to start the VM."
     done
     with_token msb start "$1" >&2
 }
+# with_token <cmd...> -- run cmd with the Claude token, the Git tokens and every
+# file in $SECRETS_DIR in its environment. msb reads only the names that the VM
+# was created with.
 with_token() {
     token_file_ok "$TOKEN_FILE" || die "no Claude token at $TOKEN_FILE -- see the plugin README, \"Setup\""
     (
@@ -243,6 +263,10 @@ with_token() {
         for h in $(git_token_hosts); do
             f="$(git_token_file "$h")"; token_file_ok "$f" || continue
             export "$(git_token_var "$h")=$(tr -d '[:space:]' < "$f")"
+        done
+        for n in $(secret_names); do
+            token_file_ok "$SECRETS_DIR/$n" || continue
+            export "$n=$(tr -d '\r\n' < "$SECRETS_DIR/$n")"
         done
         exec "$@"
     )
@@ -364,6 +388,8 @@ net_rules() {
     for h in $(git_token_hosts); do
         [ "$h" = github.com ] || rules="$rules,allow@$h:tcp:443"
     done
+    # So is each host of a secret.
+    for h in $(cfg_json secrets '{}' | jq -r '[.[][]] | unique | .[]'); do rules="$rules,allow@$h:tcp:443"; done
     for h in $(cfg_json allowNetwork '[]' | jq -r '.[]'); do
         case "$h" in
             */*|*:*:*) rules="$rules,allow@$h" ;;              # CIDR or full rule target
@@ -538,6 +564,11 @@ do_create() {
     for th in $(git_token_hosts); do
         flags+=(--secret "$(git_token_var "$th")@$(git_token_secret_hosts "$th")")
         log "==> Git token for $th: fetch and push work in the VM"
+    done
+    local sn
+    for sn in $(cfg_json secrets '{}' | jq -r 'to_entries[] | "\(.key)@\(.value | join(","))"'); do
+        token_file_ok "$SECRETS_DIR/${sn%%@*}" || die "no value for secret ${sn%%@*} in $SECRETS_DIR -- see the plugin README, \"Secrets\""
+        flags+=(--secret "$sn"); log "==> Secret \$${sn%%@*} for ${sn#*@}"
     done
     [ "$(cfg image '')" = "" ] && flags+=(--pull never)
     [ "$(cfg dnsRebindProtection true)" = false ] && flags+=(--no-dns-rebind-protection)
