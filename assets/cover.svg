@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1600" viewBox="0 0 1600 1600"><defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#080d18"/><stop offset="1" stop-color="#0f1830"/></linearGradient>
+<radialGradient id="halo" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#3b82f6" stop-opacity="0.30"/><stop offset="0.6" stop-color="#6366f1" stop-opacity="0.07"/><stop offset="1" stop-color="#6366f1" stop-opacity="0"/></radialGradient>
+<linearGradient id="floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e293b"/><stop offset="1" stop-color="#111a2e"/></linearGradient>
+<linearGradient id="edge" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#38bdf8" stop-opacity="0.15"/><stop offset="0.5" stop-color="#7dd3fc" stop-opacity="0.85"/><stop offset="1" stop-color="#a78bfa" stop-opacity="0.15"/></linearGradient>
+<linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#38bdf8" stop-opacity="0.02"/><stop offset="1" stop-color="#38bdf8" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="gT" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fde68a"/><stop offset="1" stop-color="#fbbf24"/></linearGradient>
+<linearGradient id="gL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f59e0b"/><stop offset="1" stop-color="#b45309"/></linearGradient>
+<linearGradient id="gR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b45309"/><stop offset="1" stop-color="#78350f"/></linearGradient>
+<radialGradient id="globe" cx="0.35" cy="0.35" r="0.75"><stop offset="0" stop-color="#6ee7b7"/><stop offset="1" stop-color="#047857"/></radialGradient>
+<filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+<filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter>
+<linearGradient id="t0" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7dd3fc"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
+<linearGradient id="l0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#0369a1"/></linearGradient>
+<linearGradient id="r0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0369a1"/><stop offset="1" stop-color="#0c4a6e"/></linearGradient>
+<linearGradient id="t1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c4b5fd"/><stop offset="1" stop-color="#a78bfa"/></linearGradient>
+<linearGradient id="l1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#6d28d9"/></linearGradient>
+<linearGradient id="r1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6d28d9"/><stop offset="1" stop-color="#3b0764"/></linearGradient>
+<linearGradient id="t2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6ee7b7"/><stop offset="1" stop-color="#34d399"/></linearGradient>
+<linearGradient id="l2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#047857"/></linearGradient>
+<linearGradient id="r2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#047857"/><stop offset="1" stop-color="#064e3b"/></linearGradient>
+<pattern id="dots" width="32" height="32" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.5" fill="#fff" opacity="0.04"/></pattern></defs>
+<rect width="1600" height="1600" fill="#080d18"/><g transform="translate(0,300)">
+<rect width="1600" height="1000" fill="url(#bg)"/><rect width="1600" height="1000" fill="url(#dots)"/>
+<ellipse cx="1180" cy="520" rx="520" ry="400" fill="url(#halo)"/>
+<g font-family="-apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<text x="114" y="322" fill="#7dd3fc" font-size="30" font-weight="600" letter-spacing="5">ISOLATED · LOCAL · OWN KERNEL</text>
+<text x="110" y="440" fill="#f8fafc" font-size="100" font-weight="700" letter-spacing="-2">microsandbox</text>
+<text x="110" y="548" fill="#f8fafc" font-size="100" font-weight="700" letter-spacing="-2">workspaces</text>
+<text x="114" y="632" fill="#94a3b8" font-size="40">One microVM per workspace.</text></g>
+<polygon points="1140.0,436.0 1451.8,616.0 1140.0,796.0 828.2,616.0" fill="#000" opacity="0.5" filter="url(#blur)"/>
+<polygon points="828.2,580.0 1140.0,760.0 1140.0,780.0 828.2,600.0" fill="#0d1628"/>
+<polygon points="1140.0,760.0 1451.8,580.0 1451.8,600.0 1140.0,780.0" fill="#080f1d"/>
+<polygon points="1140.0,400.0 1451.8,580.0 1140.0,760.0 828.2,580.0" fill="url(#floor)" stroke="url(#edge)" stroke-width="3" stroke-linejoin="round"/>
+<polygon points="1140.0,334.0 1223.1,382.0 1140.0,430.0 1056.9,382.0" fill="#fff" fill-opacity="0.04" stroke="#7dd3fc" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+<polygon points="1075.9,413.9 1140.0,450.9 1140.0,524.9 1075.9,487.9" fill="url(#l0)"/><polygon points="1140.0,450.9 1204.1,413.9 1204.1,487.9 1140.0,524.9" fill="url(#r0)"/><polygon points="1140.0,376.9 1204.1,413.9 1140.0,450.9 1075.9,413.9" fill="url(#t0)"/>
+<polyline points="1075.9,413.9 1140.0,450.9 1204.1,413.9" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="2" stroke-linejoin="round"/>
+<line x1="1140" y1="450.9" x2="1140" y2="524.9" stroke="#fff" stroke-opacity="0.18" stroke-width="2"/>
+<polygon points="1056.9,382.0 1140.0,430.0 1140.0,526.0 1056.9,478.0" fill="#fff" fill-opacity="0.05" stroke="#7dd3fc" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+<polygon points="1140.0,430.0 1223.1,382.0 1223.1,478.0 1140.0,526.0" fill="#fff" fill-opacity="0.02" stroke="#7dd3fc" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+<polygon points="990.0,424.0 1073.1,472.0 990.0,520.0 906.9,472.0" fill="#fff" fill-opacity="0.04" stroke="#c4b5fd" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+<polygon points="925.9,503.9 990.0,540.9 990.0,614.9 925.9,577.9" fill="url(#l1)"/><polygon points="990.0,540.9 1054.1,503.9 1054.1,577.9 990.0,614.9" fill="url(#r1)"/><polygon points="990.0,466.9 1054.1,503.9 990.0,540.9 925.9,503.9" fill="url(#t1)"/>
+<polyline points="925.9,503.9 990.0,540.9 1054.1,503.9" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="2" stroke-linejoin="round"/>
+<line x1="990" y1="540.9" x2="990" y2="614.9" stroke="#fff" stroke-opacity="0.18" stroke-width="2"/>
+<polygon points="906.9,472.0 990.0,520.0 990.0,616.0 906.9,568.0" fill="#fff" fill-opacity="0.05" stroke="#c4b5fd" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+<polygon points="990.0,520.0 1073.1,472.0 1073.1,568.0 990.0,616.0" fill="#fff" fill-opacity="0.02" stroke="#c4b5fd" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+<polygon points="1290.0,424.0 1373.1,472.0 1290.0,520.0 1206.9,472.0" fill="#fff" fill-opacity="0.04" stroke="#6ee7b7" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+<polygon points="1225.9,503.9 1290.0,540.9 1290.0,614.9 1225.9,577.9" fill="url(#l2)"/><polygon points="1290.0,540.9 1354.1,503.9 1354.1,577.9 1290.0,614.9" fill="url(#r2)"/><polygon points="1290.0,466.9 1354.1,503.9 1290.0,540.9 1225.9,503.9" fill="url(#t2)"/>
+<polyline points="1225.9,503.9 1290.0,540.9 1354.1,503.9" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="2" stroke-linejoin="round"/>
+<line x1="1290" y1="540.9" x2="1290" y2="614.9" stroke="#fff" stroke-opacity="0.18" stroke-width="2"/>
+<polygon points="1206.9,472.0 1290.0,520.0 1290.0,616.0 1206.9,568.0" fill="#fff" fill-opacity="0.05" stroke="#6ee7b7" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+<polygon points="1290.0,520.0 1373.1,472.0 1373.1,568.0 1290.0,616.0" fill="#fff" fill-opacity="0.02" stroke="#6ee7b7" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+</g></svg>
