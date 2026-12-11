@@ -190,12 +190,13 @@ from the level below:
 
 There are two exceptions:
 
-- `allowNetwork`, `dnsRebindProtection` and `kubeconfig` make the sandbox
-  less safe. Thus only `settings.json` can set them (levels 1 and 3). The
+- `allowNetwork`, `dnsRebindProtection`, `kubeconfig` and `secrets` make the
+  sandbox less safe. Thus only `settings.json` can set them (levels 1 and 3). The
   plugin ignores them in the file of a repository and shows a warning.
 - The `allowNetwork` lists of the levels add up. A level does not replace the
   list of a lower level. A workspace gets the built-in hosts, the global hosts,
-  and the hosts of its project.
+  and the hosts of its project. `secrets` adds up in the same way. For a name
+  that is at both levels, the project override wins.
 
 Example. This is the `settings.json`:
 
@@ -243,6 +244,7 @@ A key that no level sets gets the default value from this table:
 | `image` | built-in | Your own OCI image, to use in place of the built-in image. The image needs a user `agent` (uid 1000) with `git`, `jq` and Claude Code |
 | `dockerfile` | none | A Dockerfile that adds tools to the built-in image. See [Project tools](#project-tools). `image` wins over `dockerfile` |
 | `kubeconfig` | none | Only in `settings.json`. A kubeconfig file that the VM gets as `~/.kube/config`. See [Kubernetes access](#kubernetes-access) |
+| `secrets` | `{}` | Only in `settings.json`. `{"NAME": ["host", ...]}`: secrets that the VM can use only toward these hosts. See [Secrets](#secrets) |
 | `portForwards` | `[]` | `[{localPort, remoteHost, remotePort, label?}]`. Orca shows them in its Ports panel |
 | `relayGraceSeconds` | `10800` | How long Orca keeps a detached session alive: 0, or 60 to 604800 |
 
@@ -314,6 +316,54 @@ sends its traffic through your machine. Thus a cluster that your machine
 reaches over a VPN works too. If the host name of the API server has a
 private address, also set `dnsRebindProtection` to `false`.
 
+### Secrets
+
+A secret works like the Claude token. The VM gets the variable `NAME` with a
+placeholder in it. microsandbox replaces the placeholder with the real value
+only in HTTPS requests to the hosts of the secret. It replaces it in request
+headers, also in `Authorization: Basic` credentials. Thus `docker login`
+works with a secret as the password.
+
+1. Store the value on your machine. The file name is the variable name. The
+   input is hidden: paste the value and press Enter.
+
+   ```sh
+   mkdir -p ~/.config/microsandbox-workspaces/secrets
+   (umask 077; read -rs v && printf '%s\n' "$v" > ~/.config/microsandbox-workspaces/secrets/REGISTRY_PASSWORD)
+   ```
+
+2. Bind the secret to its hosts in `settings.json`. A user name that is not
+   secret can go into `env` in the file of the repository.
+
+   ```json
+   {
+     "projects": {
+       "/Users/me/src/my-project": {
+         "secrets": { "REGISTRY_PASSWORD": ["registry.example.com"] }
+       }
+     }
+   }
+   ```
+
+3. In the VM, log in:
+
+   ```sh
+   printf '%s' "$REGISTRY_PASSWORD" | docker login registry.example.com -u "$REGISTRY_USER" --password-stdin
+   ```
+
+Obey these rules:
+
+- The hosts of a secret go on the allowlist. They need no `allowNetwork`
+  entry.
+- The create stops if a secret has no file. The plugin reads the file again
+  at each start. To change the value, write the file again.
+- A VM does not start when the file of one of its secrets is gone. Put the
+  file back, or delete the workspace with `ORCA_PURGE_WORKSPACE=1`.
+- Do not use the names `CLAUDE_CODE_OAUTH_TOKEN`, `GH_TOKEN` or
+  `GIT_TOKEN_*`. The plugin uses them. Do not put a name in `env` too.
+- The replacement works only for HTTPS on port 443. A plain-HTTP server gets
+  the placeholder.
+
 ## How it works
 
 1. **Create.** The recipe does these steps:
@@ -351,8 +401,8 @@ private address, also set `dnsRebindProtection` to `false`.
 
 The plugin keeps these files on your machine:
 
-- `~/.config/microsandbox-workspaces/` contains the tokens, `settings.json`, and
-  the SSH key that the plugin uses to reach its VMs.
+- `~/.config/microsandbox-workspaces/` contains the tokens, the secrets,
+  `settings.json`, and the SSH key that the plugin uses to reach its VMs.
 - The workspace image is `microsandbox-workspaces/base:<hash>-<yyyymm>` in
   `msb image ls`.
 - A project image from a `dockerfile` is
@@ -389,6 +439,11 @@ workspaces keep their image.
 - The credential in a `kubeconfig` is readable in the VM, unlike the Claude
   token and the Git tokens. Code in the VM can copy it and use it after the
   workspace is gone, until the credential expires or you revoke it.
+
+- A secret protects only the value that you store. A response from the server
+  is readable in the VM. For example, a registry sends back a short-lived
+  bearer token for the password. Code in the VM can use that token until it
+  expires.
 
 ## License
 
