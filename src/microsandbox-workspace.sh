@@ -400,6 +400,21 @@ net_rules() {
     printf '%s' "$rules"
 }
 
+# host_covers <pattern> <host> -- true if pattern (host or *.suffix) matches host.
+host_covers() { case "$1" in '*.'*) case "$2" in "${1#??}"|*".${1#??}") return 0 ;; esac; return 1 ;; *) [ "$1" = "$2" ] ;; esac; }
+# tls_bypass_hosts -- the allowed HTTPS hosts that get no token or secret, one
+# per line. msb intercepts TLS only to inject secrets, and containers in the VM
+# (docker build) do not trust its CA. So the other hosts skip interception.
+tls_bypass_hosts() {
+    local keep h i ok
+    keep="api.anthropic.com $(for h in $(git_token_hosts); do git_token_secret_hosts "$h" | tr , ' '; echo; done) $(cfg_json secrets '{}' | jq -r '[.[][]] | unique | .[]')"
+    for h in $DEFAULT_ALLOW $(cfg_json allowNetwork '[]' | jq -r '.[] | sub(":443$"; "") | select(test("[/:]|^[0-9.]+$") | not)'); do
+        ok=1
+        for i in $keep; do if host_covers "$h" "$i" || host_covers "$i" "$h"; then ok=; break; fi; done
+        [ -z "$ok" ] || echo "$h"
+    done | sort -u
+}
+
 # What the VM clones from: a bare copy of the committed refs only -- branches,
 # tags, origin/* and Orca's pinned commit. No working-tree files, no .git/config,
 # no hooks, no stash, no unreachable objects.
@@ -570,6 +585,8 @@ do_create() {
         token_file_ok "$SECRETS_DIR/${sn%%@*}" || die "no value for secret ${sn%%@*} in $SECRETS_DIR -- see the plugin README, \"Secrets\""
         flags+=(--secret "$sn"); log "==> Secret \$${sn%%@*} for ${sn#*@}"
     done
+    local bh
+    for bh in $(tls_bypass_hosts); do flags+=(--tls-bypass "$bh"); done
     [ "$(cfg image '')" = "" ] && flags+=(--pull never)
     [ "$(cfg dnsRebindProtection true)" = false ] && flags+=(--no-dns-rebind-protection)
     local kv

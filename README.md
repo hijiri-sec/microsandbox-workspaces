@@ -33,7 +33,10 @@ release.
 - **Tokens stay out of the VM.** microsandbox keeps the Claude token and the
   optional Git tokens on the host. It puts each token only into requests to
   its own hosts (`api.anthropic.com`, or the Git server of the token). The VM
-  sees placeholders.
+  sees placeholders. To do this, microsandbox decrypts the HTTPS traffic to
+  these hosts with its own CA. The VM trusts this CA, but containers in the VM
+  do not. Thus HTTPS to all other allowed hosts is not decrypted, and
+  `docker build` can download packages.
 - **No lost work on delete.** Before the plugin removes a VM, it copies every
   branch and all uncommitted work into your local repository. The copies go
   under `refs/orca-rescue/<sandbox>/`. The plugin does not copy git-ignored
@@ -436,6 +439,10 @@ workspaces keep their image.
   commit in the VM and push from the host after the rescue.
 - Containers that you build in the VM can also reach only the allowlisted
   hosts.
+- A container in the VM cannot use HTTPS to a host of a token or a secret,
+  for example `github.com` with a GitHub token. The container does not trust
+  the CA of microsandbox. The VM itself can. An allowlist entry that is a
+  wildcard (`*.example.com`) and covers such a host is decrypted too.
 - The credential in a `kubeconfig` is readable in the VM, unlike the Claude
   token and the Git tokens. Code in the VM can copy it and use it after the
   workspace is gone, until the credential expires or you revoke it.
